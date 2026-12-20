@@ -7,8 +7,6 @@ import cron from "node-cron";
 import "dotenv/config";
 import { createNewGame } from "./controllers/gameController.js";
 import {
-  createMonimePayout,
-  handleMonimeWebhook,
   handlePaymentCodeWebhook,
   handlePayoutWebhook,
 } from "./controllers/monimeController.js";
@@ -56,15 +54,8 @@ app.post(
   express.raw({ type: "application/json" }),
   handlePayoutWebhook
 );
-app.post(
-  "/api/webhooks/monime",
-  express.raw({ type: "application/json" }),
-  handleMonimeWebhook
-);
 
 app.use(express.json());
-
-app.post("/api/payouts", createMonimePayout);
 // app.use(cookieParser());
 
 // app.use(() => {
