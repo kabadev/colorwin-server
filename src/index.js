@@ -7,6 +7,7 @@ import cron from "node-cron";
 import "dotenv/config";
 import { createNewGame } from "./controllers/gameController.js";
 import {
+  createMonimePayout,
   handleMonimeWebhook,
   handlePaymentCodeWebhook,
   handlePayoutWebhook,
@@ -62,6 +63,8 @@ app.post(
 );
 
 app.use(express.json());
+
+app.post("/api/payouts", createMonimePayout);
 // app.use(cookieParser());
 
 // app.use(() => {
