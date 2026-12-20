@@ -149,8 +149,188 @@ async function creditCompletedPaymentCode(paymentCode, eventId) {
   );
 }
 
+function verifyAndParseWebhook(req, res, secret) {
+  if (!secret) {
+    console.error("Monime webhook secret is not configured");
+    res.status(500).json({ error: "Webhook secret not configured" });
+    return null;
+  }
+
+  const rawBody = Buffer.isBuffer(req.body)
+    ? req.body
+    : Buffer.from(typeof req.body === "string" ? req.body : "");
+  const signatureHeader = req.headers["monime-signature"];
+
+  const check = verifyMonimeSignature(rawBody, signatureHeader, secret);
+  if (!check.valid) {
+    console.warn("Rejected Monime webhook:", check.reason);
+    res.status(401).json({ error: check.reason });
+    return null;
+  }
+
+  let payload;
+  try {
+    payload = JSON.parse(rawBody.toString("utf8"));
+  } catch {
+    res.status(400).json({ error: "Invalid JSON payload" });
+    return null;
+  }
+
+  const eventId = payload.event?.id;
+  const eventName = payload.event?.name;
+  const objectId = payload.object?.id || payload.data?.id;
+
+  if (!eventName || !objectId) {
+    res.status(400).json({ error: "Missing event name or object id" });
+    return null;
+  }
+
+  return { payload, eventId, eventName, objectId };
+}
+
 /**
- * Express handler for POST /api/webhooks/monime.
+ * Dedicated handler for Payment Code (deposit) webhooks:
+ * POST /api/webhooks/monime/payment-code
+ */
+export const handlePaymentCodeWebhook = async (req, res) => {
+  const secret =
+    process.env.MONIME_PAYMENT_CODE_WEBHOOK_SECRET ||
+    process.env.MONIME_WEBHOOK_SECRET;
+  const parsed = verifyAndParseWebhook(req, res, secret);
+  if (!parsed) return;
+
+  const { eventId, eventName, objectId } = parsed;
+
+  try {
+    switch (eventName) {
+      case "payment_code.completed":
+      case "payment_code.processed": {
+        const paymentCode = await fetchMonimePaymentCode(objectId);
+        if (paymentCode.status === "completed") {
+          await creditCompletedPaymentCode(paymentCode, eventId);
+        } else if (paymentCode.status === "processing") {
+          await Transaction.updateOne(
+            { externalId: objectId, status: { $ne: "completed" } },
+            {
+              $set: {
+                status: "processing",
+                ...(eventId ? { webhookEventId: eventId } : {}),
+              },
+            }
+          );
+        }
+        break;
+      }
+
+      case "payment_code.expired":
+      case "payment_code.cancelled": {
+        const newStatus =
+          eventName === "payment_code.expired" ? "expired" : "cancelled";
+        await Transaction.updateOne(
+          { externalId: objectId, status: { $ne: "completed" } },
+          {
+            $set: {
+              status: newStatus,
+              ...(eventId ? { webhookEventId: eventId } : {}),
+            },
+          }
+        );
+        break;
+      }
+
+      default:
+        break;
+    }
+
+    return res.status(200).json({ received: true, event: eventName });
+  } catch (error) {
+    console.error(
+      `Error handling Monime payment-code webhook ${eventName} (${objectId}):`,
+      error
+    );
+    return res.status(500).json({ error: "Webhook processing failed" });
+  }
+};
+
+/**
+ * Dedicated handler for Payout (withdrawal) webhooks:
+ * POST /api/webhooks/monime/payout
+ */
+export const handlePayoutWebhook = async (req, res) => {
+  const secret =
+    process.env.MONIME_PAYOUT_WEBHOOK_SECRET ||
+    process.env.MONIME_WEBHOOK_SECRET;
+  const parsed = verifyAndParseWebhook(req, res, secret);
+  if (!parsed) return;
+
+  const { payload, eventId, eventName, objectId } = parsed;
+
+  try {
+    switch (eventName) {
+      case "payout.completed": {
+        await Transaction.updateOne(
+          {
+            externalId: objectId,
+            type: "withdraw",
+            status: { $in: ["pending", "processing"] },
+          },
+          {
+            $set: {
+              status: "completed",
+              ...(eventId ? { webhookEventId: eventId } : {}),
+            },
+          }
+        );
+        break;
+      }
+
+      case "payout.failed": {
+        const failureReason =
+          payload.data?.failureDetail?.message ||
+          payload.data?.failureDetail?.code ||
+          "Payout failed";
+        const failedTx = await Transaction.findOneAndUpdate(
+          {
+            externalId: objectId,
+            type: "withdraw",
+            refunded: { $ne: true },
+            status: { $ne: "completed" },
+          },
+          {
+            $set: {
+              status: "failed",
+              refunded: true,
+              failureReason,
+              ...(eventId ? { webhookEventId: eventId } : {}),
+            },
+          },
+          { new: true }
+        );
+        if (failedTx) {
+          await User.updateOne(
+            { _id: failedTx.userId },
+            { $inc: { balance: failedTx.amount } }
+          );
+        }
+        break;
+      }
+
+      default:
+        break;
+    }
+
+    return res.status(200).json({ received: true, event: eventName });
+  } catch (error) {
+    console.error(
+      `Error handling Monime payout webhook ${eventName} (${objectId}):`,
+      error
+    );
+    return res.status(500).json({ error: "Webhook processing failed" });
+  }
+};
+
+/**
+ * Combined Express handler for POST /api/webhooks/monime (backward compatible).
  * MUST be mounted with `express.raw({ type: "application/json" })` BEFORE `express.json()`.
  */
 export const handleMonimeWebhook = async (req, res) => {

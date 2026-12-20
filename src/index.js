@@ -6,7 +6,11 @@ import cookieParser from "cookie-parser";
 import cron from "node-cron";
 import "dotenv/config";
 import { createNewGame } from "./controllers/gameController.js";
-import { handleMonimeWebhook } from "./controllers/monimeController.js";
+import {
+  handleMonimeWebhook,
+  handlePaymentCodeWebhook,
+  handlePayoutWebhook,
+} from "./controllers/monimeController.js";
 // import {
 //   clerkClient,
 //   ClerkExpressRequireAuth,
@@ -40,7 +44,17 @@ mongoose
 //   }
 // );
 
-// Monime webhook MUST receive raw bytes for HMAC-SHA256 signature verification
+// Monime webhooks MUST receive raw bytes for HMAC-SHA256 signature verification
+app.post(
+  "/api/webhooks/monime/payment-code",
+  express.raw({ type: "application/json" }),
+  handlePaymentCodeWebhook
+);
+app.post(
+  "/api/webhooks/monime/payout",
+  express.raw({ type: "application/json" }),
+  handlePayoutWebhook
+);
 app.post(
   "/api/webhooks/monime",
   express.raw({ type: "application/json" }),
