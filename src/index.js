@@ -61,6 +61,12 @@ cron.schedule("*/3 * * * *", () => {
 app.get("/", (request, response) => {
   response.json("Hello World!");
 });
-app.listen(process.env.PORT || 8000, () => {
-  console.log("Server listening on port " + process.env.PORT);
+
+app.get("/health", (request, response) => {
+  response.status(200).json({ ok: true });
+});
+
+const PORT = process.env.PORT || 8000;
+app.listen(PORT, "0.0.0.0", () => {
+  console.log("Server listening on port " + PORT);
 });
