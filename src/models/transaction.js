@@ -18,7 +18,7 @@ const transactionSchema = new mongoose.Schema(
       enum: ["recharge", "withdraw"],
       required: true,
     },
-    mobile: { type: String, required: true },
+    mobile: { type: String, default: "" },
     provider: { type: String },
     amount: {
       type: Number,
