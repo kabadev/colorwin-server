@@ -25,6 +25,15 @@ const transactionSchema = new mongoose.Schema(
       required: true,
       min: 0,
     },
+    fee: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    netAmount: {
+      type: Number,
+      min: 0,
+    },
     status: {
       type: String,
       enum: [
