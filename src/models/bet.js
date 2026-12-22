@@ -21,6 +21,10 @@ const betSchema = new mongoose.Schema({
     type: Boolean,
     default: false,
   },
+  payoutAmount: {
+    type: Number,
+    default: 0,
+  },
   resultColor: {
     type: String,
   },

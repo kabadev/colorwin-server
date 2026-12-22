@@ -6,6 +6,18 @@ import Reserve from "../models/Reserve.js";
 
 export const createNewGame = async () => {
   try {
+    // Guard against duplicate overlapping cron runs (e.g. rolling deploys / multi-replica)
+    const latestExisting = await Game.findOne().sort({ createdAt: -1 }).lean();
+    if (
+      latestExisting?.endTime &&
+      new Date(latestExisting.endTime).getTime() - Date.now() > 15_000
+    ) {
+      console.log(
+        `Skipping duplicate round creation; current round ${latestExisting.period} is still active.`,
+      );
+      return;
+    }
+
     console.log("Creating a new game...");
 
     const startTime = new Date();
@@ -107,6 +119,10 @@ export const createNewGame = async () => {
           }
         }
 
+        const potentialPayout = isWin
+          ? Math.round(multiplier * bet.amount * 100) / 100
+          : 0;
+
         // Atomically claim this unsettled bet so it can NEVER be settled twice
         const claimedBet = await Bet.findOneAndUpdate(
           { _id: bet._id, isSelectable: false },
@@ -116,14 +132,13 @@ export const createNewGame = async () => {
               resultUnit: lastGame.unit,
               isSelectable: true,
               isWin,
+              payoutAmount: potentialPayout,
             },
           },
-          { new: true },
+          { returnDocument: "after" },
         );
 
         if (!claimedBet) continue;
-
-        const potentialPayout = Math.round(multiplier * bet.amount * 100) / 100;
 
         // Use atomic $inc updates so concurrent deposits/withdrawals/bets are never overwritten
         if (isWin) {
