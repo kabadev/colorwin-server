@@ -118,10 +118,16 @@ async function creditCompletedPaymentCode(paymentCode, eventId) {
     throw new Error("Invalid payment amount or currency");
   }
 
-  const amountSLE = Math.round(amountObj.value) / 100;
+  const paidAmountSLE = Math.round(amountObj.value) / 100;
+  const metaCredit = Number(paymentCode.metadata?.amount);
   const clerkId = paymentCode.metadata?.userId;
   const mobile =
     paymentCode.metadata?.mobile || paymentCode.authorizedPhoneNumber || "";
+
+  const fallbackCreditSLE =
+    Number.isFinite(metaCredit) && metaCredit > 0 && metaCredit <= paidAmountSLE
+      ? Math.round(metaCredit * 100) / 100
+      : paidAmountSLE;
 
   let tx = await Transaction.findOne({ externalId: paymentCode.id });
   if (!tx) {
@@ -137,7 +143,9 @@ async function creditCompletedPaymentCode(paymentCode, eventId) {
         userId: user._id,
         externalId: paymentCode.id,
         type: "recharge",
-        amount: amountSLE,
+        amount: fallbackCreditSLE,
+        fee: Math.max(0, Math.round((paidAmountSLE - fallbackCreditSLE) * 100) / 100),
+        netAmount: fallbackCreditSLE,
         mobile,
         status: "pending",
         credited: false,
@@ -151,17 +159,25 @@ async function creditCompletedPaymentCode(paymentCode, eventId) {
     }
   }
 
+  const txCredit =
+    typeof tx.netAmount === "number" && tx.netAmount > 0
+      ? tx.netAmount
+      : tx.amount;
+  const creditAmountSLE =
+    txCredit > 0 && txCredit <= paidAmountSLE ? txCredit : paidAmountSLE;
+
   const claimed = await Transaction.findOneAndUpdate(
     { _id: tx._id, credited: { $ne: true } },
     {
       $set: {
         status: "completed",
         credited: true,
-        amount: amountSLE,
+        amount: creditAmountSLE,
+        netAmount: creditAmountSLE,
         ...(eventId ? { webhookEventId: eventId } : {}),
       },
     },
-    { new: true }
+    { returnDocument: "after" }
   );
 
   if (!claimed) return; // Already credited
@@ -169,7 +185,7 @@ async function creditCompletedPaymentCode(paymentCode, eventId) {
   await User.updateOne(
     { _id: claimed.userId },
     {
-      $inc: { balance: amountSLE },
+      $inc: { balance: creditAmountSLE },
       $set: { lastpaymentId: paymentCode.id },
     }
   );
