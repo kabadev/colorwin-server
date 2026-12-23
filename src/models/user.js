@@ -28,7 +28,7 @@ const UserSchema = new Schema({
   },
   balance: {
     type: Number,
-    default: 0,
+    default: 5,
   },
   lastpaymentId: {
     type: String,
